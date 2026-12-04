@@ -2,7 +2,7 @@
 
 Package validation (ApiCompat) does not report a removed overload when another overload differs from it only by parameter ref kind (`M(int)` and `M(in int)`, `M(ref int)` or `M(out int)`). The removed overload breaks compiled callers with `MissingMethodException`. The same mapping hides the first-declared twin from every other rule: renaming its parameter gives no CP0017.
 
-CI: (run link added after the first run)
+CI: [run 47392898064](https://github.com/TheCodeTraveler/apicompat-ref-kind-overloads-repro/actions/runs/47392898064)
 Upstream issue: (to be filed)
 
 ## Reproduce
@@ -11,7 +11,7 @@ Upstream issue: (to be filed)
 ./run.sh   # needs .NET SDK 11.0.100 (global.json), python3 and unzip, no workload
 ```
 
-Exit code 0 means every bug leg shows the bug and every control is clean. Results: `results/summary.md`, logs: `logs/`.
+Exit code 0 means every bug case shows the bug and every control is clean. Results: `results/summary.md`, logs: `logs/`.
 
 ## Observed vs expected
 
@@ -27,16 +27,16 @@ Exit code 0 means every bug leg shows the bug and every control is clean. Result
 | rename `Twin(int)` parameter (CP0017 rule on) | exit 0, no diagnostic | CP0017 |
 | consumer built against 1.0.0, run against "remove `Twin(int)`" | `MissingMethodException: Method not found: 'System.String TwinLib.Twins.Twin(Int32)'` | n/a: shows the removal is a binary break |
 
-## Legs
+## Cases
 
-- Bug legs (must show the bug): the six package-validation rows above, plus the runtime `MissingMethodException` (seven legs).
-- Control legs (must be clean):
+- Bug cases (must show the bug): the six package-validation rows above, plus the runtime `MissingMethodException` (seven cases).
+- Control cases (must be clean):
   - removing `Unique(int)`, which has no twin, gives CP0002;
   - renaming `Unique`'s parameter gives CP0017;
   - an unchanged 2.0.0 passes;
   - the consumer runs against 1.0.0.
-- No fix leg: the cause is inside ApiCompat, and user code can only avoid ref-kind-only overloads or diff the APIs with another tool.
-- Each bug leg also dumps the `Twins` surface of the packed 2.0.0 DLL (`logs/surface-*.txt`) and fails unless the claimed member is in 1.0.0 and missing or renamed in 2.0.0, the twin that stays (for example `Twin(in int)`) is in both the 1.0.0 and 2.0.0 dumps, and the unzip and dump succeed, so a mistyped variant or a failed dump cannot pass. Each leg fails if its marker (`APICompat ran successfully...`, the CP code or the exception text) is missing. The workflow is green only when every leg passes, and the job summary lists expected against observed per leg.
+- No fix case: the cause is inside ApiCompat, and user code can only avoid ref-kind-only overloads or diff the APIs with another tool.
+- Each bug case also dumps the `Twins` surface of the packed 2.0.0 DLL (`logs/surface-*.txt`) and fails unless the claimed member is in 1.0.0 and missing or renamed in 2.0.0, the twin that stays (for example `Twin(in int)`) is in both the 1.0.0 and 2.0.0 dumps, and the unzip and dump succeed, so a mistyped variant or a failed dump cannot pass. Each case fails if its marker (`APICompat ran successfully...`, the CP code or the exception text) is missing. The workflow is green only when every case passes, and the job summary lists expected against observed per case.
 
 ## Versions
 
