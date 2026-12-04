@@ -1,0 +1,6 @@
+bin/
+obj/
+out/
+logs/
+results/
+.nuget-packages/

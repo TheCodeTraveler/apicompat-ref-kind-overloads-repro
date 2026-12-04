@@ -1,0 +1,55 @@
+name: repro
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  repro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Setup checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK from global.json
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Run bug and control legs
+        run: ./run.sh
+
+      - name: Assert every leg and write the job summary
+        if: always()
+        run: |
+          if [ ! -f results/summary.md ]; then
+            echo "No results were produced, so nothing ran." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          {
+            echo "## ApiCompat ref-kind overload legs"
+            echo "Green only when every bug leg shows the bug and every control leg is clean."
+            echo
+            cat results/summary.md
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY'
+          import json, sys
+          d = json.load(open('results/results.json'))
+          bugs = [x for x in d if x['role'] == 'bug']
+          controls = [x for x in d if x['role'] == 'control']
+          if len(bugs) < 6 or len(controls) < 4:
+              sys.exit(f'Missing legs: {len(bugs)} bug, {len(controls)} control')
+          bad = [x['leg'] for x in d if x['result'] != 'PASS']
+          if bad:
+              sys.exit('Failed legs: ' + ', '.join(bad))
+          PY
+
+      - name: Upload results and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-and-logs
+          path: |
+            results/
+            logs/
