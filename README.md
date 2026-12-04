@@ -35,7 +35,7 @@ Exit code 0 means every bug leg shows the bug and every control is clean. Result
   - an unchanged 2.0.0 passes;
   - the consumer runs against 1.0.0.
 - No fix leg: the cause is inside ApiCompat, and user code can only avoid ref-kind-only overloads or diff the APIs with another tool.
-- Each bug leg also dumps the `Twins` surface of the packed 2.0.0 DLL (`logs/surface-*.txt`) and fails unless the claimed member is in 1.0.0 and missing or renamed in 2.0.0, so a mistyped variant cannot pass. Each leg fails if its marker (`APICompat ran successfully...`, the CP code or the exception text) is missing. The workflow is green only when every leg passes, and the job summary lists expected against observed per leg.
+- Each bug leg also dumps the `Twins` surface of the packed 2.0.0 DLL (`logs/surface-*.txt`) and fails unless the claimed member is in 1.0.0 and missing or renamed in 2.0.0, the twin that stays (for example `Twin(in int)`) is in both the 1.0.0 and 2.0.0 dumps, and the unzip and dump succeed, so a mistyped variant or a failed dump cannot pass. Each leg fails if its marker (`APICompat ran successfully...`, the CP code or the exception text) is missing. The workflow is green only when every leg passes, and the job summary lists expected against observed per leg.
 
 ## Versions
 
