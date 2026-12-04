@@ -8,6 +8,7 @@ export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 MSBUILDDISABLENODEREUSE=1
 export NUGET_PACKAGES="$R/.nuget-packages"
 rm -rf out logs results; mkdir -p out logs results
 dotnet --version | tee logs/sdk-version.txt
+dotnet build ApiDump -c Release -nodeReuse:false -v:q -o out/apidump > logs/apidump-build.log 2>&1 || { echo "ApiDump build failed"; tail -20 logs/apidump-build.log; exit 2; }
 
 FAILED=0
 SUMMARY="results/summary.md"
@@ -34,6 +35,13 @@ pack() { # label variant extra-args...; sets PACK_EXIT and PACK_LOG
   PACK_EXIT=$?
 }
 
+# surface label: writes the public surface of the packed TwinLib.dll to logs/surface-<label>.txt
+surface() {
+  mkdir -p "out/surface-$1"
+  unzip -o -q -j "out/$1/TwinLib.$1.nupkg" 'lib/net11.0/TwinLib.dll' -d "out/surface-$1"
+  dotnet out/apidump/ApiDump.dll "out/surface-$1/TwinLib.dll" > "logs/surface-$1.txt" 2>&1
+}
+
 SUCCESS_MARKER='APICompat ran successfully without finding any breaking changes.'
 
 pack 1.0.0 ""
@@ -41,16 +49,33 @@ if [ "$PACK_EXIT" -ne 0 ] || [ ! -f out/1.0.0/TwinLib.1.0.0.nupkg ]; then
   echo "baseline pack failed (exit $PACK_EXIT)"; tail -20 "$PACK_LOG"; exit 2
 fi
 BASE="$R/out/1.0.0/TwinLib.1.0.0.nupkg"
+surface 1.0.0
 VALIDATE=(-p:EnablePackageValidation=true -p:PackageValidationBaselinePath="$BASE")
 
-# bug_leg label variant description extra-args...: validation must pass although an API was removed or changed
+# bug_leg label variant description missing present extra-args...: validation must pass although the 2.0.0 surface
+# lost the "missing" signature (and gained "present", if given); "missing" must exist in 1.0.0 and "present" must not
 bug_leg() {
-  local label="$1" variant="$2" what="$3"; shift 3
+  local label="$1" variant="$2" what="$3" missing="$4" present="$5"; shift 5
   pack "$label" "$variant" "${VALIDATE[@]}" "$@"
-  if [ "$PACK_EXIT" -eq 0 ] && grep -qF "$SUCCESS_MARKER" "$PACK_LOG" && ! grep -qE '(error|warning) CP[0-9]+' "$PACK_LOG"; then
-    record "$label" "bug" "$what is NOT reported (exit 0, no CP diagnostic)" "exit 0, no CP diagnostic ($SUCCESS_MARKER)" 0
+  surface "$label"
+  local change="surface unchanged"
+  local surface_ok=0
+  if grep -qxF "$missing" logs/surface-1.0.0.txt && ! grep -qxF "$missing" "logs/surface-$label.txt"; then
+    change="1.0.0 has '$missing', 2.0.0 does not"
+    if [ -n "$present" ]; then
+      if grep -qxF "$present" "logs/surface-$label.txt" && ! grep -qxF "$present" logs/surface-1.0.0.txt; then
+        change="$change, 2.0.0 has '$present'"
+      else
+        surface_ok=1; change="$change, but 2.0.0 lacks '$present'"
+      fi
+    fi
   else
-    record "$label" "bug" "$what is NOT reported (exit 0, no CP diagnostic)" "exit $PACK_EXIT: $(grep -oE '(error|warning) CP[0-9]+: .*' "$PACK_LOG" | head -1 | cut -c1-150)" 1
+    surface_ok=1; change="claimed change not in the 2.0.0 surface ('$missing')"
+  fi
+  if [ "$surface_ok" -eq 0 ] && [ "$PACK_EXIT" -eq 0 ] && grep -qF "$SUCCESS_MARKER" "$PACK_LOG" && ! grep -qE '(error|warning) CP[0-9]+' "$PACK_LOG"; then
+    record "$label" "bug" "$what is NOT reported (exit 0, no CP diagnostic)" "$change; exit 0, no CP diagnostic" 0
+  else
+    record "$label" "bug" "$what is NOT reported (exit 0, no CP diagnostic)" "$change; exit $PACK_EXIT: $(grep -oE '(error|warning) CP[0-9]+: .*' "$PACK_LOG" | head -1 | cut -c1-150)" 1
   fi
 }
 
@@ -65,11 +90,11 @@ control_leg() {
   fi
 }
 
-bug_leg    2.0.0-remove-byvalue         REMOVE_BYVALUE_TWIN      "Removing Twin(int) while Twin(in int) remains"
-bug_leg    2.0.0-remove-in              REMOVE_IN_TWIN           "Removing Twin(in int) while Twin(int) remains"
-bug_leg    2.0.0-remove-byvalue-ref     REMOVE_BYVALUE_REF_TWIN  "Removing Pair(int) while Pair(ref int) remains"
-bug_leg    2.0.0-remove-byvalue-strict  REMOVE_BYVALUE_TWIN      "Removing Twin(int) in strict mode" -p:ApiCompatStrictMode=true -p:EnableStrictModeForBaselineValidation=true
-bug_leg    2.0.0-rename-byvalue-param   RENAME_BYVALUE_PARAM     "Renaming the parameter of Twin(int)" -p:ApiCompatEnableRuleCannotChangeParameterName=true
+bug_leg    2.0.0-remove-byvalue         REMOVE_BYVALUE_TWIN      "Removing Twin(int) while Twin(in int) remains" "Twin(Int32 value)" ""
+bug_leg    2.0.0-remove-in              REMOVE_IN_TWIN           "Removing Twin(in int) while Twin(int) remains" "Twin(in Int32 value)" ""
+bug_leg    2.0.0-remove-byvalue-ref     REMOVE_BYVALUE_REF_TWIN  "Removing Pair(int) while Pair(ref int) remains" "Pair(Int32 value)" ""
+bug_leg    2.0.0-remove-byvalue-strict  REMOVE_BYVALUE_TWIN      "Removing Twin(int) in strict mode" "Twin(Int32 value)" "" -p:ApiCompatStrictMode=true -p:EnableStrictModeForBaselineValidation=true
+bug_leg    2.0.0-rename-byvalue-param   RENAME_BYVALUE_PARAM     "Renaming the parameter of Twin(int)" "Twin(Int32 value)" "Twin(Int32 renamed)" -p:ApiCompatEnableRuleCannotChangeParameterName=true
 control_leg 2.0.0-control-unique        REMOVE_UNIQUE            CP0002 "Removing Unique(int), which has no twin"
 control_leg 2.0.0-control-rename-unique RENAME_UNIQUE_PARAM      CP0017 "Renaming the parameter of Unique(int)" -p:ApiCompatEnableRuleCannotChangeParameterName=true
 

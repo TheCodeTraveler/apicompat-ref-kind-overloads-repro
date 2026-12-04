@@ -10,10 +10,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Setup checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup .NET SDK from global.json
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -29,6 +29,8 @@ jobs:
           fi
           {
             echo "## ApiCompat ref-kind overload legs"
+            echo "SDK used: $(cat logs/sdk-version.txt)"
+            echo
             echo "Green only when every bug leg shows the bug and every control leg is clean."
             echo
             cat results/summary.md
@@ -47,7 +49,7 @@ jobs:
 
       - name: Upload results and logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: results-and-logs
           path: |
