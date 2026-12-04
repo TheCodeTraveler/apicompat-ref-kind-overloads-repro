@@ -3,7 +3,7 @@
 Package validation (ApiCompat) does not report a removed overload when another overload differs from it only by parameter ref kind (`M(int)` and `M(in int)`, `M(ref int)` or `M(out int)`). The removed overload breaks compiled callers with `MissingMethodException`. The same mapping hides the first-declared twin from every other rule: renaming its parameter gives no CP0017.
 
 CI: [run 47392898064](https://github.com/TheCodeTraveler/apicompat-ref-kind-overloads-repro/actions/runs/47392898064)
-Upstream issue: (to be filed)
+Upstream issue: [dotnet/sdk#57444](https://github.com/dotnet/sdk/issues/57444)
 
 ## Reproduce
 
