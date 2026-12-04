@@ -24,4 +24,9 @@ public static class Twins
     public static string Pair(int value) => "by-value";
 #endif
     public static string Pair(ref int value) => "ref";
+
+#if !REMOVE_BYVALUE_OUT_TWIN
+    public static string Slot(int value) => "by-value";
+#endif
+    public static string Slot(out int value) { value = 0; return "out"; }
 }

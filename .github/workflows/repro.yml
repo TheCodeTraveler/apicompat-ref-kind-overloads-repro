@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   repro:
     runs-on: ubuntu-latest
@@ -31,20 +34,29 @@ jobs:
             echo "## ApiCompat ref-kind overload legs"
             echo "SDK used: $(cat logs/sdk-version.txt)"
             echo
-            echo "Green only when every bug leg shows the bug and every control leg is clean."
+            echo "Green only when every bug leg shows the bug (BUG SHOWN) and every control leg is clean (CLEAN)."
             echo
             cat results/summary.md
           } >> "$GITHUB_STEP_SUMMARY"
           python3 - <<'PY'
           import json, sys
           d = json.load(open('results/results.json'))
-          bugs = [x for x in d if x['role'] == 'bug']
-          controls = [x for x in d if x['role'] == 'control']
-          if len(bugs) < 6 or len(controls) < 4:
-              sys.exit(f'Missing legs: {len(bugs)} bug, {len(controls)} control')
-          bad = [x['leg'] for x in d if x['result'] != 'PASS']
+          bugs = {x['leg'] for x in d if x['role'] == 'bug'}
+          controls = {x['leg'] for x in d if x['role'] == 'control'}
+          expected_bugs = {
+              '2.0.0-remove-byvalue', '2.0.0-remove-in', '2.0.0-remove-byvalue-ref',
+              '2.0.0-remove-byvalue-out', '2.0.0-remove-byvalue-strict',
+              '2.0.0-rename-byvalue-param', 'runtime-against-2.0.0-remove-byvalue',
+          }
+          expected_controls = {
+              '2.0.0-control-unique', '2.0.0-control-rename-unique',
+              '2.0.0-unchanged', 'runtime-against-1.0.0',
+          }
+          if bugs != expected_bugs or controls != expected_controls:
+              sys.exit(f'Leg set differs. Missing: {sorted((expected_bugs | expected_controls) - (bugs | controls))}; unexpected: {sorted((bugs | controls) - (expected_bugs | expected_controls))}')
+          bad = [x['leg'] for x in d if x['result'] not in ('BUG SHOWN', 'CLEAN')]
           if bad:
-              sys.exit('Failed legs: ' + ', '.join(bad))
+              sys.exit('Legs not as expected: ' + ', '.join(bad))
           PY
 
       - name: Upload results and logs

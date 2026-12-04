@@ -3,7 +3,7 @@
 # then asserts each leg. Exit 0 only if every bug leg shows the bug and every control is clean.
 set -uo pipefail
 R="$(cd "$(dirname "$0")" && pwd)"
-cd "$R"
+cd "$R" || exit 2
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 MSBUILDDISABLENODEREUSE=1
 export NUGET_PACKAGES="$R/.nuget-packages"
 rm -rf out logs results; mkdir -p out logs results
@@ -12,11 +12,21 @@ dotnet build ApiDump -c Release -nodeReuse:false -v:q -o out/apidump > logs/apid
 
 FAILED=0
 SUMMARY="results/summary.md"
-printf '| Leg | Role | Expected | Observed | Result |\n|---|---|---|---|---|\n' > "$SUMMARY"
+printf '| Leg | Role | Expected | Observed | Outcome |\n|---|---|---|---|---|\n' > "$SUMMARY"
 echo '[]' > results/results.json
 
+BUGS_TOTAL=0; BUGS_SHOWN=0; CONTROLS_TOTAL=0; CONTROLS_CLEAN=0
+
 record() { # leg role expected observed ok(0/1)
-  local verdict="PASS"; [ "$5" -eq 0 ] || { verdict="FAIL"; FAILED=1; }
+  local verdict="NOT AS EXPECTED"
+  if [ "$2" = "bug" ]; then
+    BUGS_TOTAL=$((BUGS_TOTAL + 1))
+    [ "$5" -ne 0 ] || { verdict="BUG SHOWN"; BUGS_SHOWN=$((BUGS_SHOWN + 1)); }
+  else
+    CONTROLS_TOTAL=$((CONTROLS_TOTAL + 1))
+    [ "$5" -ne 0 ] || { verdict="CLEAN"; CONTROLS_CLEAN=$((CONTROLS_CLEAN + 1)); }
+  fi
+  [ "$5" -eq 0 ] || FAILED=1
   printf '| %s | %s | %s | %s | %s |\n' "$1" "$2" "$3" "$4" "$verdict" >> "$SUMMARY"
   printf '%s | %s | expected: %s | observed: %s | %s\n' "$1" "$2" "$3" "$4" "$verdict"
   python3 - "$1" "$2" "$3" "$4" "$verdict" <<'PY'
@@ -35,7 +45,6 @@ pack() { # label variant extra-args...; sets PACK_EXIT and PACK_LOG
   PACK_EXIT=$?
 }
 
-# surface label: writes the public surface of the packed TwinLib.dll to logs/surface-<label>.txt
 surface() {
   mkdir -p "out/surface-$1"
   rm -f "out/surface-$1/TwinLib.dll"
@@ -88,22 +97,23 @@ bug_leg() {
 control_leg() {
   local label="$1" variant="$2" code="$3" what="$4"; shift 4
   pack "$label" "$variant" "${VALIDATE[@]}" "$@"
-  if [ "$PACK_EXIT" -ne 0 ] && grep -qE "error $code:" "$PACK_LOG"; then
-    record "$label" "control" "$what is reported as $code (exit 1)" "exit $PACK_EXIT, $code reported" 0
+  if [ "$PACK_EXIT" -ne 0 ] && grep -qE "error $code: .*Unique\(int\)" "$PACK_LOG"; then
+    record "$label" "control" "$what is reported as $code (exit 1)" "exit $PACK_EXIT, $code reported for Unique(int)" 0
   else
-    record "$label" "control" "$what is reported as $code (exit 1)" "exit $PACK_EXIT, $code missing" 1
+    record "$label" "control" "$what is reported as $code (exit 1)" "exit $PACK_EXIT, $code for Unique(int) missing" 1
   fi
 }
 
 bug_leg    2.0.0-remove-byvalue         REMOVE_BYVALUE_TWIN      "Removing Twin(int) while Twin(in int) remains" "Twin(Int32 value)" "" "Twin(in Int32 value)"
 bug_leg    2.0.0-remove-in              REMOVE_IN_TWIN           "Removing Twin(in int) while Twin(int) remains" "Twin(in Int32 value)" "" "Twin(Int32 value)"
 bug_leg    2.0.0-remove-byvalue-ref     REMOVE_BYVALUE_REF_TWIN  "Removing Pair(int) while Pair(ref int) remains" "Pair(Int32 value)" "" "Pair(ref Int32 value)"
-bug_leg    2.0.0-remove-byvalue-strict  REMOVE_BYVALUE_TWIN      "Removing Twin(int) in strict mode" "Twin(Int32 value)" "" "Twin(in Int32 value)" -p:ApiCompatStrictMode=true -p:EnableStrictModeForBaselineValidation=true
+bug_leg    2.0.0-remove-byvalue-out     REMOVE_BYVALUE_OUT_TWIN  "Removing Slot(int) while Slot(out int) remains" "Slot(Int32 value)" "" "Slot(out Int32 value)"
+bug_leg    2.0.0-remove-byvalue-strict  REMOVE_BYVALUE_TWIN      "Removing Twin(int) in strict mode" "Twin(Int32 value)" "" "Twin(in Int32 value)" -p:EnableStrictModeForBaselineValidation=true
 bug_leg    2.0.0-rename-byvalue-param   RENAME_BYVALUE_PARAM     "Renaming the parameter of Twin(int)" "Twin(Int32 value)" "Twin(Int32 renamed)" "Twin(in Int32 value)" -p:ApiCompatEnableRuleCannotChangeParameterName=true
-control_leg 2.0.0-control-unique        REMOVE_UNIQUE            CP0002 "Removing Unique(int), which has no twin"
+control_leg 2.0.0-control-unique        REMOVE_UNIQUE            CP0002 "Removing Unique(int) (it has no twin)"
 control_leg 2.0.0-control-rename-unique RENAME_UNIQUE_PARAM      CP0017 "Renaming the parameter of Unique(int)" -p:ApiCompatEnableRuleCannotChangeParameterName=true
 
-# Control: an unchanged 2.0.0 is clean, so the bug legs are not failing validation setup.
+# Proves the baseline setup reports nothing for an identical API.
 pack 2.0.0-unchanged "" "${VALIDATE[@]}"
 if [ "$PACK_EXIT" -eq 0 ] && grep -qF "$SUCCESS_MARKER" "$PACK_LOG"; then
   record 2.0.0-unchanged control "unchanged library passes validation" "exit 0, $SUCCESS_MARKER" 0
@@ -137,6 +147,9 @@ else
   fi
 fi
 
+yes_or_no() { [ "$1" -eq "$2" ] && echo yes || echo no; }
+VERDICT="Bug shown on all $BUGS_TOTAL bug legs: $(yes_or_no "$BUGS_SHOWN" "$BUGS_TOTAL"). All $CONTROLS_TOTAL controls clean: $(yes_or_no "$CONTROLS_CLEAN" "$CONTROLS_TOTAL")."
+printf '\n%s\n' "$VERDICT" >> "$SUMMARY"
 echo
 cat "$SUMMARY"
 if [ "$FAILED" -eq 0 ]; then echo "OVERALL: PASS (bug shown on every bug leg, every control clean)"; else echo "OVERALL: FAIL"; fi

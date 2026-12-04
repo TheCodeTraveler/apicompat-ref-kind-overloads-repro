@@ -1,6 +1,6 @@
 # apicompat-ref-kind-overloads-repro
 
-Package validation (ApiCompat) does not report a removed overload when another overload differs from it only by parameter ref kind (`M(int)` and `M(in int)`, or `M(ref int)`). The removed overload breaks compiled callers with `MissingMethodException`.
+Package validation (ApiCompat) does not report a removed overload when another overload differs from it only by parameter ref kind (`M(int)` and `M(in int)`, `M(ref int)` or `M(out int)`). The removed overload breaks compiled callers with `MissingMethodException`. The same mapping hides the first-declared twin from every other rule: renaming its parameter gives no CP0017.
 
 CI: (run link added after the first run)
 Upstream issue: (to be filed)
@@ -8,27 +8,28 @@ Upstream issue: (to be filed)
 ## Reproduce
 
 ```bash
-./run.sh   # needs .NET SDK 11.0.100 (global.json), no workload
+./run.sh   # needs .NET SDK 11.0.100 (global.json), python3 and unzip, no workload
 ```
 
 Exit code 0 means every bug leg shows the bug and every control is clean. Results: `results/summary.md`, logs: `logs/`.
 
 ## Observed vs expected
 
-`TwinLib` 1.0.0 has `Twin(int)`, `Twin(in int)`, `Pair(int)`, `Pair(ref int)` and `Unique(int)`. Each 2.0.0 variant is packed with `EnablePackageValidation=true` and the 1.0.0 package as baseline.
+`TwinLib` 1.0.0 has `Twin(int)`, `Twin(in int)`, `Pair(int)`, `Pair(ref int)`, `Slot(int)`, `Slot(out int)` and `Unique(int)`. Each 2.0.0 variant is packed with `EnablePackageValidation=true` and the 1.0.0 package as baseline.
 
 | Change in 2.0.0 | Observed | Expected |
 |---|---|---|
 | remove `Twin(int)` | exit 0, no diagnostic | CP0002 |
 | remove `Twin(in int)` | exit 0, no diagnostic | CP0002 |
 | remove `Pair(int)`, keep `Pair(ref int)` | exit 0, no diagnostic | CP0002 |
+| remove `Slot(int)`, keep `Slot(out int)` | exit 0, no diagnostic | CP0002 |
 | remove `Twin(int)`, strict mode | exit 0, no diagnostic | CP0002 |
 | rename `Twin(int)` parameter (CP0017 rule on) | exit 0, no diagnostic | CP0017 |
-| consumer built against 1.0.0, run against "remove `Twin(int)`" | `MissingMethodException: Method not found: 'System.String TwinLib.Twins.Twin(Int32)'` | n/a |
+| consumer built against 1.0.0, run against "remove `Twin(int)`" | `MissingMethodException: Method not found: 'System.String TwinLib.Twins.Twin(Int32)'` | n/a: shows the removal is a binary break |
 
 ## Legs
 
-- Bug legs (must show the bug): the five rows above, plus the runtime `MissingMethodException`.
+- Bug legs (must show the bug): the six package-validation rows above, plus the runtime `MissingMethodException` (seven legs).
 - Control legs (must be clean):
   - removing `Unique(int)`, which has no twin, gives CP0002;
   - renaming `Unique`'s parameter gives CP0017;
@@ -39,15 +40,15 @@ Exit code 0 means every bug leg shows the bug and every control is clean. Result
 
 ## Versions
 
-.NET SDK 11.0.100 (commit 297acf930f), target `net11.0`. The same code is on dotnet/sdk main and release/11.0.1xx.
+.NET SDK 11.0.100 (`dotnet --info` prints 297acf930f, the dotnet/dotnet VMR commit, not a dotnet/sdk commit), target `net11.0`. The same code is on dotnet/sdk main and release/11.0.1xx.
 
 ## Root cause
 
-- `SymbolExtensions.cs:31-32` drops ref/out from the mapper key on purpose (dotnet/sdk#17304).
-- `TypeMapper.cs:118-148` buckets `M(int)` and `M(in int)` into one `MemberMapper`.
-- `ElementMapper.cs:50-53` runs `Left = element;`, which silently overwrites the first baseline twin. No rule ever sees it.
+- [`SymbolExtensions.cs:31-32`](https://github.com/dotnet/sdk/blob/45de32acfdd85f97f4cb28eb52ab49e7ac2573c2/src/Compatibility/Microsoft.DotNet.ApiSymbolExtensions/SymbolExtensions.cs#L31-L32) drops ref/out from the mapper key on purpose (https://github.com/dotnet/sdk/issues/17304).
+- [`TypeMapper.cs:118-148`](https://github.com/dotnet/sdk/blob/45de32acfdd85f97f4cb28eb52ab49e7ac2573c2/src/Compatibility/ApiCompat/Microsoft.DotNet.ApiCompatibility/Mapping/TypeMapper.cs#L118-L148) buckets `M(int)` and `M(in int)` into one `MemberMapper`.
+- [`ElementMapper.cs:50-53`](https://github.com/dotnet/sdk/blob/45de32acfdd85f97f4cb28eb52ab49e7ac2573c2/src/Compatibility/ApiCompat/Microsoft.DotNet.ApiCompatibility/Mapping/ElementMapper.cs#L50-L53) runs `Left = element;`, which silently overwrites the first baseline twin. No rule ever sees it.
 
-Related: dotnet/sdk#23907 (in-place modifier change). Its planned rule would not see this, because the dropped member is never mapped.
+Related: https://github.com/dotnet/sdk/issues/23907 (in-place modifier change). Its planned rule would not catch the by-value removals or the rename, because the first-declared twin is never mapped. For `remove-in` it would at best report a modifier change instead of CP0002.
 
 ## Recommended fix
 
